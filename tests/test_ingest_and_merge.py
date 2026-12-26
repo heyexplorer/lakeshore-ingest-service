@@ -68,6 +68,10 @@ def test_readyz_and_auth_required(client: TestClient) -> None:
     assert admin_html.status_code == 200
     assert "text/html" in admin_html.headers["content-type"]
     assert "Zero member PHI" in admin_html.text
+    summary = client.get("/admin/summary")
+    assert summary.status_code == 200
+    assert "counts" in summary.json()
+    assert "items" not in summary.json()
     assert client.get("/members").status_code == 401
     assert client.get("/members", headers={"X-API-Key": "wrong"}).status_code == 401
     assert client.get("/admin/status").status_code == 401

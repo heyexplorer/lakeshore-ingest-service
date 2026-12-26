@@ -400,13 +400,15 @@ _ADMIN_HTML = """<!DOCTYPE html>
   </header>
 
   <form id="auth-form">
-    <input id="api-key" type="password" placeholder="Enter tenant API key (X-API-Key)" autocomplete="off" required />
-    <button type="submit">Load Status</button>
+    <input id="api-key" type="password" placeholder="Optional: enter tenant API key to inspect another tenant (e.g. tenant_b)" autocomplete="off" required />
+    <button type="submit">Load Tenant View</button>
+    <button type="button" id="btn-public" style="background:#4b5563;">Public Summary</button>
   </form>
   <div id="error" class="err hidden"></div>
 
   <div id="content" class="hidden">
     <div class="muted" id="meta"></div>
+    <div class="muted" style="font-size:0.78rem;margin-top:0.2rem;">All member/PHI routes (<code>/members</code>, <code>/care-managers/{cm}/prioritized</code>, <code>/ingest</code>) remain strictly authenticated (401).</div>
     <div class="grid" id="cards"></div>
     <h2 style="font-size:0.95rem;margin:1rem 0 0.4rem;">Quarantine Reasons</h2>
     <div id="quarantine" class="muted"></div>
@@ -425,6 +427,43 @@ _ADMIN_HTML = """<!DOCTYPE html>
     function esc(v) {
       return String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
     }
+    function renderStatus(d, modeLabel) {
+      const c = d.counts;
+      document.getElementById("meta").textContent = modeLabel + " • Tenant: " + d.tenant_id + " • Last ingest: " + (d.last_ingest_at || "none");
+      const tiles = [
+        ["Golden Members", c.golden_members],
+        ["Crosswalk Rows", c.source_records_in_crosswalk],
+        ["Duplicates Collapsed", c.duplicates_collapsed],
+        ["Do Not Contact", c.do_not_contact_count],
+        ["Invalid Phones", c.invalid_phone_count],
+        ["Claims (Applied)", c.total_claims + " (" + c.gap_closing_claims_applied + ")"],
+        ["Quarantined", c.quarantined_total],
+      ];
+      document.getElementById("cards").innerHTML = tiles.map(([k, v]) =>
+        `<div class="card"><div class="label">${esc(k)}</div><div class="value">${esc(v)}</div></div>`
+      ).join("");
+      const qr = Object.entries(d.quarantine_reasons || {});
+      document.getElementById("quarantine").textContent = qr.length ? qr.map(([k, v]) => `${k}: ${v}`).join(" • ") : "None (0 rejected rows)";
+      document.getElementById("batches").innerHTML = (d.recent_batches || []).map(b =>
+        `<tr><td>${esc(b.source_name)}</td><td>${esc(b.status)}</td><td>${esc(b.received_count)}</td><td>${esc(b.inserted_count)}</td><td>${esc(b.merged_count)}</td><td>${esc(b.updated_count)}</td><td>${esc(b.quarantined_count)}</td><td>${esc(b.claims_applied)}</td><td>${esc((b.completed_at || "").slice(0, 19).replace("T", " "))}</td></tr>`
+      ).join("") || `<tr><td colspan="9" class="muted">No batches ingested yet.</td></tr>`;
+      document.getElementById("content").classList.remove("hidden");
+    }
+    async function loadPublicSummary() {
+      const err = document.getElementById("error");
+      const content = document.getElementById("content");
+      err.classList.add("hidden");
+      try {
+        const res = await fetch("/admin/summary");
+        if (!res.ok) throw new Error("Summary unavailable (" + res.status + ")");
+        renderStatus(await res.json(), "Public Aggregate Summary (zero PHI)");
+      } catch (ex) {
+        content.classList.add("hidden");
+        err.textContent = ex.message;
+        err.classList.remove("hidden");
+      }
+    }
+    document.getElementById("btn-public").addEventListener("click", loadPublicSummary);
     document.getElementById("auth-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const key = document.getElementById("api-key").value.trim();
@@ -434,33 +473,14 @@ _ADMIN_HTML = """<!DOCTYPE html>
       try {
         const res = await fetch("/admin/status", { headers: { "X-API-Key": key } });
         if (!res.ok) throw new Error(res.status === 401 ? "Invalid API key (401)" : "Request failed (" + res.status + ")");
-        const d = await res.json();
-        const c = d.counts;
-        document.getElementById("meta").textContent = "Tenant: " + d.tenant_id + " • Last ingest: " + (d.last_ingest_at || "none");
-        const tiles = [
-          ["Golden Members", c.golden_members],
-          ["Crosswalk Rows", c.source_records_in_crosswalk],
-          ["Duplicates Collapsed", c.duplicates_collapsed],
-          ["Do Not Contact", c.do_not_contact_count],
-          ["Invalid Phones", c.invalid_phone_count],
-          ["Claims (Applied)", c.total_claims + " (" + c.gap_closing_claims_applied + ")"],
-          ["Quarantined", c.quarantined_total],
-        ];
-        document.getElementById("cards").innerHTML = tiles.map(([k, v]) =>
-          `<div class="card"><div class="label">${esc(k)}</div><div class="value">${esc(v)}</div></div>`
-        ).join("");
-        const qr = Object.entries(d.quarantine_reasons || {});
-        document.getElementById("quarantine").textContent = qr.length ? qr.map(([k, v]) => `${k}: ${v}`).join(" • ") : "None (0 rejected rows)";
-        document.getElementById("batches").innerHTML = (d.recent_batches || []).map(b =>
-          `<tr><td>${esc(b.source_name)}</td><td>${esc(b.status)}</td><td>${esc(b.received_count)}</td><td>${esc(b.inserted_count)}</td><td>${esc(b.merged_count)}</td><td>${esc(b.updated_count)}</td><td>${esc(b.quarantined_count)}</td><td>${esc(b.claims_applied)}</td><td>${esc((b.completed_at || "").slice(0, 19).replace("T", " "))}</td></tr>`
-        ).join("") || `<tr><td colspan="9" class="muted">No batches ingested yet.</td></tr>`;
-        content.classList.remove("hidden");
+        renderStatus(await res.json(), "Authenticated Tenant View");
       } catch (ex) {
         content.classList.add("hidden");
         err.textContent = ex.message;
         err.classList.remove("hidden");
       }
     });
+    loadPublicSummary();
   </script>
 </body>
 </html>
@@ -469,8 +489,20 @@ _ADMIN_HTML = """<!DOCTYPE html>
 
 @app.get("/admin", response_class=HTMLResponse)
 def admin_ui() -> str:
-    """Minimal zero-PHI admin status shell (fetches tenant-scoped data via /admin/status)."""
+    """Minimal zero-PHI admin status page (auto-loads public aggregate summary; optional API key switches tenant)."""
     return _ADMIN_HTML
+
+
+@app.get("/admin/summary")
+def admin_summary(
+    conn: psycopg.Connection[dict[str, Any]] = Depends(db_dependency),
+) -> dict[str, Any]:
+    """Read-only, zero-PHI aggregate ingest metrics for the default Lakeshore tenant.
+
+    Contains only integer counts, batch filenames, and timestamps—never member data or secrets.
+    All member/PHI routes and /admin/status remain strictly authenticated.
+    """
+    return admin_status(tenant_id="lakeshore", conn=conn)
 
 
 @app.get("/admin/status")
