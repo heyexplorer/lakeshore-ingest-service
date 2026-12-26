@@ -11,6 +11,11 @@ class Settings(BaseSettings):
     app_env: str = "development"
     database_url: str = "postgresql://lakeshore:lakeshore@localhost:5432/lakeshore"
     port: int = 8000
+    # JSON mapping of tenant_id -> api_key, e.g. '{"lakeshore":"...","tenant_b":"..."}'
+    tenant_api_keys_json: str = ""
+    auto_migrate: bool = True
+    # Reference date for recency scoring (matches export snapshot_date unless overridden)
+    reference_date: str = "2026-12-14"
 
 
 settings = Settings()
