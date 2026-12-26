@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import date
 from pathlib import Path
 from typing import Any, Literal
@@ -16,13 +17,14 @@ from pydantic import BaseModel, Field
 from app.adapter import AdapterError
 from app.auth import resolve_tenant
 from app.config import settings
-from app.db import check_db_ready, db_dependency, run_migrations
+from app.db import check_db_ready, db_dependency, get_connection, run_migrations
 from app.logging_utils import log_event
 from app.merge import ingest_claims_payload, ingest_members_payload
 from app.priority import prioritize_members, suppression_reasons
 from app.sms_export import (
     build_sms_export,
     build_sms_suppressions,
+    prune_expired_sms_tokens,
     render_sms_csv,
     render_suppressions_csv,
 )
@@ -30,8 +32,21 @@ from app.sms_export import (
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
 
+async def _token_reaper_loop() -> None:
+    """Independently purge expired SMS export tokens every hour (does not depend on vendor pulls)."""
+    interval = max(60, settings.token_prune_interval_seconds)
+    while True:
+        try:
+            with get_connection() as conn:
+                await asyncio.to_thread(prune_expired_sms_tokens, conn)
+        except Exception as exc:
+            log_event("sms_token_reaper_error", error=type(exc).__name__)
+        await asyncio.sleep(interval)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    reaper_task: asyncio.Task[None] | None = None
     if settings.auto_migrate:
         try:
             run_migrations()
@@ -39,7 +54,15 @@ async def lifespan(_: FastAPI):
         except Exception as exc:
             # Allow app to boot so /readyz reports 503 cleanly instead of crash-looping.
             log_event("migrations_deferred", error=type(exc).__name__)
-    yield
+    if settings.token_prune_interval_seconds > 0:
+        reaper_task = asyncio.create_task(_token_reaper_loop())
+    try:
+        yield
+    finally:
+        if reaper_task is not None:
+            reaper_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await reaper_task
 
 
 app = FastAPI(title="Lakeshore Ingest Service", version="0.2.0", lifespan=lifespan)

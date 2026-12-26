@@ -230,3 +230,34 @@ def test_sms_export_feature_flag_kill_switch(client: TestClient, monkeypatch: py
     monkeypatch.setattr(settings, "sms_export_enabled", False)
     assert client.get("/exports/lumenfield/sms", headers=LAKESHORE_HEADERS).status_code == 503
     assert client.get("/exports/lumenfield/sms/suppressions", headers=LAKESHORE_HEADERS).status_code == 503
+
+
+def test_independent_cross_tenant_token_pruning(client: TestClient) -> None:
+    from app.db import get_connection
+    from app.sms_export import prune_expired_sms_tokens
+
+    # Seed both tenants and export tokens on both
+    client.post(
+        "/ingest",
+        headers=LAKESHORE_HEADERS,
+        json={"source_name": "p_a", "type": "members", "payload": {"data": [_member(member_key="SYN-PA")]}},
+    )
+    client.post(
+        "/ingest",
+        headers=TENANT_B_HEADERS,
+        json={"source_name": "p_b", "type": "members", "payload": {"data": [_member(member_key="SYN-PB")]}},
+    )
+    assert client.get("/exports/lumenfield/sms", headers=LAKESHORE_HEADERS).json()["exported_count"] == 1
+    assert client.get("/exports/lumenfield/sms", headers=TENANT_B_HEADERS).json()["exported_count"] == 1
+
+    # Expire both tenants' tokens past day 7 and verify independent prune clears both with zero vendor pulls
+    with psycopg.connect(settings.database_url) as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE sms_export_tokens SET expires_at = now() - interval '1 hour'")
+        conn.commit()
+
+    with get_connection() as conn:
+        assert prune_expired_sms_tokens(conn) == 2
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS cnt FROM sms_export_tokens")
+            assert cur.fetchone()["cnt"] == 0

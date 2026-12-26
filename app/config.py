@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     reference_date: str = "2026-12-14"
     # Feature flag / kill switch for the Lumenfield SMS outreach export endpoint.
     sms_export_enabled: bool = True
+    # Background TTL reaper interval (independent of vendor pulls; BAA 7-day cap).
+    token_prune_interval_seconds: int = 3600
 
 
 settings = Settings()

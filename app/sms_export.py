@@ -336,6 +336,31 @@ def render_sms_csv(items: list[dict[str, Any]]) -> str:
     return buf.getvalue()
 
 
+def prune_expired_sms_tokens(
+    conn: psycopg.Connection[dict[str, Any]],
+    *,
+    tenant_id: str | None = None,
+) -> int:
+    """Delete expired SMS export tokens (>7-day BAA cap), independent of vendor pulls."""
+    now = datetime.now(timezone.utc)
+    with conn.cursor() as cur:
+        if tenant_id is None:
+            cur.execute("DELETE FROM sms_export_tokens WHERE expires_at < %s", (now,))
+        else:
+            cur.execute(
+                "DELETE FROM sms_export_tokens WHERE tenant_id = %s AND expires_at < %s",
+                (tenant_id, now),
+            )
+        deleted = cur.rowcount
+    conn.commit()
+    log_event(
+        "sms_tokens_pruned",
+        tenant_id=tenant_id or "all",
+        expired_tokens_pruned=deleted,
+    )
+    return deleted
+
+
 def render_suppressions_csv(items: list[dict[str, Any]]) -> str:
     fieldnames = ["export_token", "reason", "suppressed_at"]
     buf = io.StringIO()
@@ -344,3 +369,11 @@ def render_suppressions_csv(items: list[dict[str, Any]]) -> str:
     for item in items:
         writer.writerow({k: item.get(k, "") for k in fieldnames})
     return buf.getvalue()
+
+
+if __name__ == "__main__":
+    from app.db import get_connection
+
+    with get_connection() as _conn:
+        count = prune_expired_sms_tokens(_conn)
+        print(f"pruned={count}")
