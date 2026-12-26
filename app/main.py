@@ -400,9 +400,13 @@ _ADMIN_HTML = """<!DOCTYPE html>
   </header>
 
   <form id="auth-form">
-    <input id="api-key" type="password" placeholder="Optional: enter tenant API key to inspect another tenant (e.g. tenant_b)" autocomplete="off" required />
-    <button type="submit">Load Tenant View</button>
-    <button type="button" id="btn-public" style="background:#4b5563;">Public Summary</button>
+    <select id="tenant-select" style="padding:0.5rem 0.65rem;border:1px solid #8886;border-radius:6px;background:Canvas;color:CanvasText;">
+      <option value="lakeshore">Tenant: lakeshore</option>
+      <option value="tenant_b">Tenant: tenant_b (isolated)</option>
+    </select>
+    <button type="button" id="btn-public" style="background:#4b5563;">View Summary</button>
+    <input id="api-key" type="password" placeholder="Or paste X-API-Key for authenticated /admin/status" autocomplete="off" />
+    <button type="submit">Load Auth View</button>
   </form>
   <div id="error" class="err hidden"></div>
 
@@ -452,9 +456,10 @@ _ADMIN_HTML = """<!DOCTYPE html>
     async function loadPublicSummary() {
       const err = document.getElementById("error");
       const content = document.getElementById("content");
+      const tenant = document.getElementById("tenant-select").value;
       err.classList.add("hidden");
       try {
-        const res = await fetch("/admin/summary");
+        const res = await fetch("/admin/summary?tenant=" + encodeURIComponent(tenant));
         if (!res.ok) throw new Error("Summary unavailable (" + res.status + ")");
         renderStatus(await res.json(), "Public Aggregate Summary (zero PHI)");
       } catch (ex) {
@@ -463,6 +468,7 @@ _ADMIN_HTML = """<!DOCTYPE html>
         err.classList.remove("hidden");
       }
     }
+    document.getElementById("tenant-select").addEventListener("change", loadPublicSummary);
     document.getElementById("btn-public").addEventListener("click", loadPublicSummary);
     document.getElementById("auth-form").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -493,16 +499,22 @@ def admin_ui() -> str:
     return _ADMIN_HTML
 
 
+_PUBLIC_SUMMARY_TENANTS = frozenset({"lakeshore", "tenant_b"})
+
+
 @app.get("/admin/summary")
 def admin_summary(
+    tenant: str = Query(default="lakeshore", description="Allowlisted demo tenant for zero-PHI aggregate counts"),
     conn: psycopg.Connection[dict[str, Any]] = Depends(db_dependency),
 ) -> dict[str, Any]:
-    """Read-only, zero-PHI aggregate ingest metrics for the default Lakeshore tenant.
+    """Read-only, zero-PHI aggregate ingest metrics for allowlisted demo tenants.
 
     Contains only integer counts, batch filenames, and timestamps—never member data or secrets.
     All member/PHI routes and /admin/status remain strictly authenticated.
     """
-    return admin_status(tenant_id="lakeshore", conn=conn)
+    if tenant not in _PUBLIC_SUMMARY_TENANTS:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
+    return admin_status(tenant_id=tenant, conn=conn)
 
 
 @app.get("/admin/status")

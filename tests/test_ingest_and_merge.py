@@ -72,6 +72,10 @@ def test_readyz_and_auth_required(client: TestClient) -> None:
     assert summary.status_code == 200
     assert "counts" in summary.json()
     assert "items" not in summary.json()
+    summary_b = client.get("/admin/summary", params={"tenant": "tenant_b"})
+    assert summary_b.status_code == 200
+    assert summary_b.json()["counts"]["golden_members"] == 0
+    assert client.get("/admin/summary", params={"tenant": "unknown"}).status_code == 404
     assert client.get("/members").status_code == 401
     assert client.get("/members", headers={"X-API-Key": "wrong"}).status_code == 401
     assert client.get("/admin/status").status_code == 401
