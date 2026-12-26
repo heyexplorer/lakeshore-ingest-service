@@ -1,0 +1,35 @@
+# Python & virtualenv
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Synthetic data dumps & local databases
+data/
+dumps/
+*.csv
+*.tsv
+*.jsonl
+*.ndjson
+*.parquet
+*.dump
+*.sql.gz
+*.sqlite
+*.sqlite3
+*.db
+
+# OS & editor
+.DS_Store
+.vscode/
+.idea/
