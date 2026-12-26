@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     auto_migrate: bool = True
     # Reference date for recency scoring (matches export snapshot_date unless overridden)
     reference_date: str = "2026-12-14"
+    # Feature flag / kill switch for the Lumenfield SMS outreach export endpoint.
+    sms_export_enabled: bool = True
 
 
 settings = Settings()

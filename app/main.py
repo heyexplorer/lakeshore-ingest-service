@@ -20,6 +20,12 @@ from app.db import check_db_ready, db_dependency, run_migrations
 from app.logging_utils import log_event
 from app.merge import ingest_claims_payload, ingest_members_payload
 from app.priority import prioritize_members, suppression_reasons
+from app.sms_export import (
+    build_sms_export,
+    build_sms_suppressions,
+    render_sms_csv,
+    render_suppressions_csv,
+)
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
@@ -360,6 +366,69 @@ def care_manager_prioritized(
 
 
 # ---------------------------------------------------------------------------
+# Lumenfield SMS outreach export & next-night suppressions (feature-flagged)
+# ---------------------------------------------------------------------------
+
+
+def _require_sms_export_enabled() -> None:
+    if not settings.sms_export_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="SMS export is temporarily disabled",
+        )
+
+
+@app.get("/exports/lumenfield/sms")
+def export_lumenfield_sms(
+    format: Literal["json", "csv"] = Query(default="json"),
+    languages: str = Query(default="en,es", description="Comma-separated allowed preferred_language codes"),
+    exclude_wrong_number: bool = Query(default=True),
+    tenant_id: str = Depends(resolve_tenant),
+    conn: psycopg.Connection[dict[str, Any]] = Depends(db_dependency),
+):
+    _require_sms_export_enabled()
+    lang_list = [part.strip().lower() for part in languages.split(",") if part.strip()]
+    result = build_sms_export(
+        conn,
+        tenant_id=tenant_id,
+        export_format=format,
+        languages=lang_list,
+        exclude_wrong_number=exclude_wrong_number,
+    )
+    headers = {
+        "ETag": f'"{result["etag"]}"',
+        "Cache-Control": "no-store",
+        "X-Export-Id": result["export_id"],
+        "X-Export-As-Of": result["as_of"],
+    }
+    if format == "csv":
+        csv_body = render_sms_csv(result["items"])
+        headers["Content-Disposition"] = 'attachment; filename="lumenfield_sms_export.csv"'
+        return PlainTextResponse(content=csv_body, media_type="text/csv; charset=utf-8", headers=headers)
+    return JSONResponse(content=result, headers=headers)
+
+
+@app.get("/exports/lumenfield/sms/suppressions")
+def export_lumenfield_sms_suppressions(
+    format: Literal["json", "csv"] = Query(default="json"),
+    tenant_id: str = Depends(resolve_tenant),
+    conn: psycopg.Connection[dict[str, Any]] = Depends(db_dependency),
+):
+    _require_sms_export_enabled()
+    result = build_sms_suppressions(conn, tenant_id=tenant_id, export_format=format)
+    headers = {
+        "ETag": f'"{result["etag"]}"',
+        "Cache-Control": "no-store",
+        "X-Export-As-Of": result["as_of"],
+    }
+    if format == "csv":
+        csv_body = render_suppressions_csv(result["items"])
+        headers["Content-Disposition"] = 'attachment; filename="lumenfield_sms_suppressions.csv"'
+        return PlainTextResponse(content=csv_body, media_type="text/csv; charset=utf-8", headers=headers)
+    return JSONResponse(content=result, headers=headers)
+
+
+# ---------------------------------------------------------------------------
 # Minimal admin/status view & metrics (zero PHI)
 # ---------------------------------------------------------------------------
 
@@ -595,8 +664,33 @@ def admin_status(
             for r in cur.fetchall()
         ]
 
+        cur.execute(
+            """
+            SELECT export_id, target_vendor, export_format, languages,
+                   exported_count, excluded_dnc, excluded_deceased,
+                   excluded_sms_opt_out, excluded_invalid_phone,
+                   excluded_wrong_number, excluded_no_open_gaps,
+                   excluded_language, shared_phone_flagged, as_of, created_at
+            FROM export_audit_log
+            WHERE tenant_id = %s
+            ORDER BY created_at DESC
+            LIMIT 10
+            """,
+            (tenant_id,),
+        )
+        recent_exports = [
+            {
+                **r,
+                "export_id": str(r["export_id"]),
+                "as_of": r["as_of"].isoformat() if r["as_of"] else None,
+                "created_at": r["created_at"].isoformat() if r["created_at"] else None,
+            }
+            for r in cur.fetchall()
+        ]
+
     return {
         "tenant_id": tenant_id,
+        "sms_export_enabled": settings.sms_export_enabled,
         "last_ingest_at": recent_batches[0]["completed_at"] if recent_batches else None,
         "counts": {
             **{k: int(v) for k, v in member_stats.items()},
@@ -604,9 +698,11 @@ def admin_status(
             "duplicates_collapsed": max(0, source_records_count - int(member_stats["golden_members"])),
             **{k: int(v) for k, v in claim_stats.items()},
             "quarantined_total": sum(quarantine_reasons.values()),
+            "sms_exports_total": len(recent_exports),
         },
         "quarantine_reasons": quarantine_reasons,
         "recent_batches": recent_batches,
+        "recent_exports": recent_exports,
     }
 
 
