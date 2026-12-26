@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from app.adapter import AdapterError
@@ -362,6 +362,115 @@ def care_manager_prioritized(
 # ---------------------------------------------------------------------------
 # Minimal admin/status view & metrics (zero PHI)
 # ---------------------------------------------------------------------------
+
+
+_ADMIN_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lakeshore Ingest — Admin Status</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, -apple-system, sans-serif; }
+    body { max-width: 920px; margin: 2rem auto; padding: 0 1rem; line-height: 1.45; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.5rem; border-bottom: 1px solid #8884; padding-bottom: 0.75rem; margin-bottom: 1.25rem; }
+    h1 { font-size: 1.25rem; margin: 0; }
+    .muted { opacity: 0.72; font-size: 0.85rem; }
+    form { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1.25rem; }
+    input { flex: 1; min-width: 220px; padding: 0.5rem 0.65rem; border: 1px solid #8886; border-radius: 6px; font-family: ui-monospace, monospace; }
+    button { padding: 0.5rem 1rem; border: 0; border-radius: 6px; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem; margin: 1rem 0 1.5rem; }
+    .card { border: 1px solid #8884; border-radius: 8px; padding: 0.75rem 0.9rem; }
+    .label { font-size: 0.75rem; opacity: 0.72; }
+    .value { font-size: 1.4rem; font-weight: 700; margin-top: 0.2rem; font-variant-numeric: tabular-nums; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th, td { text-align: left; padding: 0.45rem 0.5rem; border-bottom: 1px solid #8883; }
+    .err { color: #dc2626; font-size: 0.88rem; margin-bottom: 0.75rem; }
+    .hidden { display: none; }
+    .scroll { overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Lakeshore Ingest — Admin Status</h1>
+      <div class="muted">Aggregate ingest metrics only • Zero member PHI • No worklist UI</div>
+    </div>
+    <a class="muted" href="/docs">OpenAPI /docs</a>
+  </header>
+
+  <form id="auth-form">
+    <input id="api-key" type="password" placeholder="Enter tenant API key (X-API-Key)" autocomplete="off" required />
+    <button type="submit">Load Status</button>
+  </form>
+  <div id="error" class="err hidden"></div>
+
+  <div id="content" class="hidden">
+    <div class="muted" id="meta"></div>
+    <div class="grid" id="cards"></div>
+    <h2 style="font-size:0.95rem;margin:1rem 0 0.4rem;">Quarantine Reasons</h2>
+    <div id="quarantine" class="muted"></div>
+    <h2 style="font-size:0.95rem;margin:1.25rem 0 0.4rem;">Recent Ingest Batches</h2>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr><th>Source</th><th>Status</th><th>Recv</th><th>Ins</th><th>Mrg</th><th>Upd</th><th>Quar</th><th>Claims+</th><th>Completed (UTC)</th></tr>
+        </thead>
+        <tbody id="batches"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    function esc(v) {
+      return String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    }
+    document.getElementById("auth-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const key = document.getElementById("api-key").value.trim();
+      const err = document.getElementById("error");
+      const content = document.getElementById("content");
+      err.classList.add("hidden");
+      try {
+        const res = await fetch("/admin/status", { headers: { "X-API-Key": key } });
+        if (!res.ok) throw new Error(res.status === 401 ? "Invalid API key (401)" : "Request failed (" + res.status + ")");
+        const d = await res.json();
+        const c = d.counts;
+        document.getElementById("meta").textContent = "Tenant: " + d.tenant_id + " • Last ingest: " + (d.last_ingest_at || "none");
+        const tiles = [
+          ["Golden Members", c.golden_members],
+          ["Crosswalk Rows", c.source_records_in_crosswalk],
+          ["Duplicates Collapsed", c.duplicates_collapsed],
+          ["Do Not Contact", c.do_not_contact_count],
+          ["Invalid Phones", c.invalid_phone_count],
+          ["Claims (Applied)", c.total_claims + " (" + c.gap_closing_claims_applied + ")"],
+          ["Quarantined", c.quarantined_total],
+        ];
+        document.getElementById("cards").innerHTML = tiles.map(([k, v]) =>
+          `<div class="card"><div class="label">${esc(k)}</div><div class="value">${esc(v)}</div></div>`
+        ).join("");
+        const qr = Object.entries(d.quarantine_reasons || {});
+        document.getElementById("quarantine").textContent = qr.length ? qr.map(([k, v]) => `${k}: ${v}`).join(" • ") : "None (0 rejected rows)";
+        document.getElementById("batches").innerHTML = (d.recent_batches || []).map(b =>
+          `<tr><td>${esc(b.source_name)}</td><td>${esc(b.status)}</td><td>${esc(b.received_count)}</td><td>${esc(b.inserted_count)}</td><td>${esc(b.merged_count)}</td><td>${esc(b.updated_count)}</td><td>${esc(b.quarantined_count)}</td><td>${esc(b.claims_applied)}</td><td>${esc((b.completed_at || "").slice(0, 19).replace("T", " "))}</td></tr>`
+        ).join("") || `<tr><td colspan="9" class="muted">No batches ingested yet.</td></tr>`;
+        content.classList.remove("hidden");
+      } catch (ex) {
+        content.classList.add("hidden");
+        err.textContent = ex.message;
+        err.classList.remove("hidden");
+      }
+    });
+  </script>
+</body>
+</html>
+"""
+
+
+@app.get("/admin", response_class=HTMLResponse)
+def admin_ui() -> str:
+    """Minimal zero-PHI admin status shell (fetches tenant-scoped data via /admin/status)."""
+    return _ADMIN_HTML
 
 
 @app.get("/admin/status")

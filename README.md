@@ -47,6 +47,7 @@ curl http://localhost:8000/admin/status -H "X-API-Key: dev-lakeshore-key"
 | `GET /members/{opaque_id}` | Tenant key | Golden record by UUID with `lineage` and `claims` |
 | `GET /members` | Tenant key | List/search (`care_manager`, `q`); hides DNC/deceased unless `include_suppressed=true` |
 | `GET /care-managers/{cm}/prioritized` | Tenant key | Ranked outreach excluding DNC, deceased, and 0-gap members |
+| `GET /admin` | Shell (key prompt) | Minimal bare-HTML admin status view (fetches `/admin/status`, zero PHI) |
 | `GET /admin/status` | Tenant key | Last ingest timestamp, aggregate counts, quarantine reasons (no PHI) |
 | `GET /metrics` | Tenant key | Prometheus-style tenant counters (stretch) |
 
