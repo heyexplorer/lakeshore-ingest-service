@@ -160,6 +160,16 @@ def build_sms_export(
     etag = hashlib.sha256(canonical_bytes).hexdigest()
 
     with conn.cursor() as cur:
+        # BAA 7-day cap: purge expired tokens automatically on every export run.
+        cur.execute(
+            """
+            DELETE FROM sms_export_tokens
+            WHERE tenant_id = %s AND expires_at < %s
+            """,
+            (tenant_id, as_of),
+        )
+        expired_tokens_pruned = cur.rowcount
+
         cur.execute(
             """
             INSERT INTO export_audit_log (
@@ -234,9 +244,11 @@ def build_sms_export(
         excluded_no_open_gaps=excluded["no_open_gaps"],
         excluded_language=excluded["language"],
         shared_phone_flagged=shared_phone_flagged,
+        expired_tokens_pruned=expired_tokens_pruned,
     )
     return {
         **summary,
+        "expired_tokens_pruned": expired_tokens_pruned,
         "items": items,
     }
 
@@ -253,6 +265,16 @@ def build_sms_suppressions(
     """
     as_of = datetime.now(timezone.utc)
     with conn.cursor() as cur:
+        # BAA 7-day cap: purge expired tokens automatically on every suppression pull.
+        cur.execute(
+            """
+            DELETE FROM sms_export_tokens
+            WHERE tenant_id = %s AND expires_at < %s
+            """,
+            (tenant_id, as_of),
+        )
+        expired_tokens_pruned = cur.rowcount
+
         cur.execute(
             """
             SELECT t.export_token, t.exported_at, t.expires_at,
@@ -269,6 +291,7 @@ def build_sms_suppressions(
             (tenant_id, as_of),
         )
         rows = cur.fetchall()
+    conn.commit()
 
     items: list[dict[str, Any]] = []
     for row in rows:
@@ -290,6 +313,7 @@ def build_sms_suppressions(
         tenant_id=tenant_id,
         export_format=export_format,
         suppressed_count=len(items),
+        expired_tokens_pruned=expired_tokens_pruned,
     )
     return {
         "tenant_id": tenant_id,
@@ -297,6 +321,7 @@ def build_sms_suppressions(
         "as_of": as_of.isoformat(),
         "etag": etag,
         "suppressed_count": len(items),
+        "expired_tokens_pruned": expired_tokens_pruned,
         "items": items,
     }
 

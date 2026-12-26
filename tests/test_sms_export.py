@@ -216,6 +216,15 @@ def test_sms_export_freshness_and_next_night_suppressions(client: TestClient) ->
     assert supp_csv.status_code == 200
     assert len(list(csv.DictReader(io.StringIO(supp_csv.text)))) == 3
 
+    # Expired (>7-day) tokens are automatically purged on the next export/suppression call (BAA retention cap)
+    with psycopg.connect(settings.database_url) as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE sms_export_tokens SET expires_at = now() - interval '1 hour'")
+        conn.commit()
+    supp_after_ttl = client.get("/exports/lumenfield/sms/suppressions", headers=LAKESHORE_HEADERS).json()
+    assert supp_after_ttl["suppressed_count"] == 0
+    assert supp_after_ttl["expired_tokens_pruned"] == 3
+
 
 def test_sms_export_feature_flag_kill_switch(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "sms_export_enabled", False)
