@@ -47,6 +47,8 @@ curl http://localhost:8000/admin/status -H "X-API-Key: dev-lakeshore-key"
 | `GET /members/{opaque_id}` | Tenant key | Golden record by UUID with `lineage` and `claims` |
 | `GET /members` | Tenant key | List/search (`care_manager`, `q`); hides DNC/deceased unless `include_suppressed=true` |
 | `GET /care-managers/{cm}/prioritized` | Tenant key | Ranked outreach excluding DNC, deceased, and 0-gap members |
+| `GET /exports/lumenfield/sms` | Tenant key | Nightly en/es SMS export (`?format=json\|csv`); per-export opaque token, generic template code, zero measure names/risk scores |
+| `GET /exports/lumenfield/sms/suppressions` | Tenant key | Next-night suppression tokens (7-day window) when exported members opt out, die, or close gaps |
 | `GET /admin` | Public summary + optional key | Minimal bare-HTML admin status view (zero PHI; optional key inspects another tenant) |
 | `GET /admin/summary` | None (zero PHI) | Aggregate Lakeshore ingest counts, quarantine reasons, and recent batches only |
 | `GET /admin/status` | Tenant key | Authenticated tenant-scoped ingest counts, quarantine reasons, and recent batches |
